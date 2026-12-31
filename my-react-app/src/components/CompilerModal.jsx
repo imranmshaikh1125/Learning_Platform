@@ -1,4 +1,46 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
+
+const getLinkFix = (origin) => `<script>
+(function () {
+  var ORIGIN = ${JSON.stringify(origin)};
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a') : null;
+    if (!a) return;
+    var href = a.getAttribute('href');
+    if (!href) return;
+
+    if (href.charAt(0) === '#') {
+      e.preventDefault();
+      var el = document.getElementById(href.slice(1));
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    if (href.indexOf('mailto:') === 0 || href.indexOf('tel:') === 0) {
+      e.preventDefault();
+      window.open(href, '_self');
+      return;
+    }
+
+    var url = null;
+    if (href.indexOf('http://') === 0 || href.indexOf('https://') === 0) url = href;
+    else if (href.charAt(0) === '/' && href.charAt(1) !== '/') url = ORIGIN + href;
+
+    if (url) {
+      e.preventDefault();
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }, true);
+})();
+</script>`
+
+const injectLinkFix = (doc) => {
+  const fix = getLinkFix(window.location.origin)
+  if (!doc) return fix
+  return /<\/body>/i.test(doc)
+    ? doc.replace(/<\/body>/i, (match) => fix + match)
+    : doc + fix
+}
 
 const CompilerModal = ({
   editorTab,
@@ -13,6 +55,8 @@ const CompilerModal = ({
   onClose,
 }) => {
   const [copied, setCopied] = useState(false)
+
+  const finalDoc = useMemo(() => injectLinkFix(srcDoc), [srcDoc])
 
   const copyCode = async () => {
     try {
@@ -63,7 +107,13 @@ const CompilerModal = ({
             className="h-64 lg:h-full w-full resize-none bg-black border-l-4 border-[#7404f5] p-4 font-mono text-sm text-white focus:outline-none border-b lg:border-b-0 lg:border-r border-white/15"
           />
           <div className="h-64 lg:h-full bg-white">
-            <iframe key={runKey} title="Compiler Preview" srcDoc={srcDoc} sandbox="allow-scripts" className="h-full w-full border-0" />
+            <iframe
+              key={runKey}
+              title="Compiler Preview"
+              srcDoc={finalDoc}
+              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+              className="h-full w-full border-0"
+            />
           </div>
         </div>
 
