@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react'
-import { CSS_TOPICS } from '../data/cssTopics'
+import { CSS_TOPICS } from '../data/CssTopics.jsx'
 
 const CssTutorial = ({
   activeTopic,

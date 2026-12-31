@@ -1,4 +1,4 @@
-import { CSS_TOPICS } from './cssTopics'
+import { CSS_TOPICS } from './CssTopics.jsx'
 
 export const HTML_TOPICS = [
   {

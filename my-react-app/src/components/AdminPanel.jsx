@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { fetchAdminOverview, updateCertificateStatus } from '../api/adminApi'
-import { HTML_TOPICS } from '../data/htmlTopics'
-import { CSS_TOPICS } from '../data/cssTopics'
+import { HTML_TOPICS } from '../data/HtmlTopics.jsx'
+import { CSS_TOPICS } from '../data/CssTopics.jsx'
 
 const DEFAULT_TOTALS = {
   html: HTML_TOPICS.length || 20,
