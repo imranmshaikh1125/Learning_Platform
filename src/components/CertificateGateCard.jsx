@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiRequest, getToken } from '../api/client'
 import CertificateModal from './CertificateModal'
 
@@ -30,21 +30,32 @@ export default function CertificateGateCard({
   const [modalOpen, setModalOpen] = useState(false)
 
   useEffect(() => {
-    if (currentUser?.email) setEmail(currentUser.email)
-    if (currentUser?.certificateStatus) setServerStatus(currentUser.certificateStatus)
+    setEmail(currentUser?.email || '')
+    setServerStatus(currentUser?.certificateStatus || null)
+    setServerPct(null)
+    setStatusMsg('')
   }, [currentUser])
 
-  const localPct = totalLessons
-    ? Math.min(100, Math.round((completedCount / totalLessons) * 100))
+  const safeCompleted = Math.max(0, Number(completedCount) || 0)
+  const safeTotal = Math.max(0, Number(totalLessons) || 0)
+
+  const localPct = safeTotal
+    ? Math.min(100, Math.round((safeCompleted / safeTotal) * 100))
     : 0
   const pct = typeof serverPct === 'number' ? serverPct : localPct
-  const completedAll = (totalLessons > 0 && completedCount >= totalLessons) || pct === 100
+  const completedAll = (safeTotal > 0 && safeCompleted >= safeTotal) || pct === 100
 
-  const normalizedApproved = approvedEmails.map((e) => e.trim().toLowerCase())
+  const normalizedApproved = useMemo(
+    () =>
+      (Array.isArray(approvedEmails) ? approvedEmails : []).map((e) =>
+        String(e || '').trim().toLowerCase()
+      ),
+    [approvedEmails]
+  )
+
+  const cleanEmail = email.trim().toLowerCase()
   const fallbackApproved =
-    completedAll &&
-    email.trim().length > 0 &&
-    normalizedApproved.includes(email.trim().toLowerCase())
+    completedAll && cleanEmail.length > 0 && normalizedApproved.includes(cleanEmail)
 
   const isApproved = serverStatus ? serverStatus === 'approved' : fallbackApproved
 
@@ -56,7 +67,11 @@ export default function CertificateGateCard({
       .replace(/\b\w/g, (c) => c.toUpperCase())
   }, [currentUser?.name, email])
 
-  const certificateId = useMemo(() => makeCertificateId(email || studentName), [email, studentName])
+  const certificateId = useMemo(
+    () => makeCertificateId(email || studentName),
+    [email, studentName]
+  )
+
   const issuedDate = useMemo(
     () =>
       new Date().toLocaleDateString('en-IN', {
@@ -68,7 +83,7 @@ export default function CertificateGateCard({
   )
 
   const waText = [
-    `Hi Imran (${supportEmail}), maine LearnPro par ${trackName} ka ${pct}% (${completedCount}/${totalLessons}) complete kar liya hai.`,
+    `Hi Imran (${supportEmail}), maine LearnPro par ${trackName} ka ${pct}% (${safeCompleted}/${safeTotal}) complete kar liya hai.`,
     `Student Name: ${currentUser?.name || 'Not provided'}`,
     `Student Email: ${email || '[apni email likhein]'}`,
     `Certificate approval request.`,
@@ -76,57 +91,64 @@ export default function CertificateGateCard({
 
   const waLink = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(waText)}`
 
-  const fetchLatestStatus = async (showFeedback = true) => {
-    const token = getToken()
-    if (!token) {
-      if (showFeedback) {
-        if (!completedAll) {
-          setStatusMsg(`Pehle 100% complete karo (abhi ${pct}%).`)
-        } else if (fallbackApproved) {
-          setStatusMsg('Approved! Ab certificate open aur download kar sakte ho.')
-        } else {
-          setStatusMsg('Sign in karke cloud status check karo ya WhatsApp pe request bhejo.')
+  const fetchLatestStatus = useCallback(
+    async (showFeedback = true) => {
+      const token = getToken()
+      if (!token) {
+        if (showFeedback) {
+          if (!completedAll) {
+            setStatusMsg(`Pehle 100% complete karo (abhi ${pct}%).`)
+          } else if (fallbackApproved) {
+            setStatusMsg('Approved! Ab certificate open aur download kar sakte ho.')
+          } else {
+            setStatusMsg('Sign in karke cloud status check karo ya WhatsApp pe request bhejo.')
+          }
         }
+        return
       }
-      return
-    }
 
-    setLoading(true)
-    try {
-      const data = await apiRequest('/api/progress/me')
-      setServerStatus(data.certificateStatus)
-      setServerPct(data.progressPct)
+      setLoading(true)
+      try {
+        const data = await apiRequest('/api/progress/me')
+        const nextStatus = data?.certificateStatus ?? null
+        const nextPct = typeof data?.progressPct === 'number' ? data.progressPct : null
+        setServerStatus(nextStatus)
+        setServerPct(nextPct)
 
-      if (data.certificateStatus === 'approved') {
-        setStatusMsg('Approved! Tumhara certificate unlock ho gaya hai.')
-      } else if (data.certificateStatus === 'pending') {
-        setStatusMsg(
-          'Tumhari request pending hai. Approval milte hi yahan refresh karke download kar lena.'
-        )
-      } else if (data.certificateStatus === 'rejected') {
-        setStatusMsg('Request reject hui hai. Details ke liye WhatsApp ya Contact Page use karo.')
-      } else {
-        setStatusMsg(
-          `Abhi progress ${data.progressPct}% hai. 100% hone par request auto-submit hogi.`
-        )
+        if (!showFeedback) return
+        if (nextStatus === 'approved') {
+          setStatusMsg('Approved! Tumhara certificate unlock ho gaya hai.')
+        } else if (nextStatus === 'pending') {
+          setStatusMsg(
+            'Tumhari request pending hai. Approval milte hi yahan refresh karke download kar lena.'
+          )
+        } else if (nextStatus === 'rejected') {
+          setStatusMsg('Request reject hui hai. Details ke liye WhatsApp ya Contact Page use karo.')
+        } else {
+          setStatusMsg(
+            `Abhi progress ${nextPct ?? localPct}% hai. 100% hone par request auto-submit hogi.`
+          )
+        }
+      } catch (err) {
+        if (showFeedback) {
+          setStatusMsg(err?.message || 'Status fetch nahi ho paya.')
+        }
+      } finally {
+        setLoading(false)
       }
-    } catch (err) {
-      setStatusMsg(err.message || 'Status fetch nahi ho paya.')
-    } finally {
-      setLoading(false)
-    }
-  }
+    },
+    [completedAll, fallbackApproved, localPct, pct]
+  )
 
   useEffect(() => {
-    if (getToken()) {
-      fetchLatestStatus(false)
+    if (currentUser?.id && getToken()) {
+      void fetchLatestStatus(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id])
+  }, [currentUser?.id, fetchLatestStatus])
 
   const handleVerify = (e) => {
     e.preventDefault()
-    fetchLatestStatus(true)
+    void fetchLatestStatus(true)
   }
 
   return (

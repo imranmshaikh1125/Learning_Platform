@@ -25,7 +25,6 @@ const toWhiteInkDataUrl = (src) =>
           const b = px[i + 2]
           const a = px[i + 3] / 255
 
-          // Black background -> transparent; blue/colored ink -> pure white
           const brightness = Math.max(r, gr, b)
           const blueBoost = Math.max(0, b - Math.max(r, gr) * 0.75)
           const strength = Math.max(brightness, blueBoost * 1.6)
@@ -72,16 +71,17 @@ export default function CertificateModal({
   signatureSrc = '/signature.png',
   standalone = false,
 }) {
-  const [whiteSigSrc, setWhiteSigSrc] = useState('')
+  const [convertedSig, setConvertedSig] = useState({ src: '', dataUrl: '' })
 
   useEffect(() => {
     let active = true
     if (!open || !signatureSrc) {
-      setWhiteSigSrc('')
-      return
+      return () => {
+        active = false
+      }
     }
     toWhiteInkDataUrl(signatureSrc).then((url) => {
-      if (active) setWhiteSigSrc(url)
+      if (active) setConvertedSig({ src: signatureSrc, dataUrl: url })
     })
     return () => {
       active = false
@@ -90,12 +90,17 @@ export default function CertificateModal({
 
   useEffect(() => {
     if (!open || standalone) return
-    const onKey = (e) => e.key === 'Escape' && onClose?.()
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose?.()
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, standalone, onClose])
 
   if (!open) return null
+
+  const whiteSigSrc = convertedSig.src === signatureSrc ? convertedSig.dataUrl : ''
+  const activeSigSrc = signatureSrc ? whiteSigSrc || signatureSrc : ''
 
   const handleDownloadPng = async () => {
     const canvas = document.createElement('canvas')
@@ -152,7 +157,7 @@ export default function CertificateModal({
 
     ctx.fillStyle = '#ffffff'
     ctx.font = '700 72px Georgia, serif'
-    ctx.fillText(studentName.toUpperCase(), 800, 435)
+    ctx.fillText(String(studentName).toUpperCase(), 800, 435)
 
     ctx.strokeStyle = 'rgba(159, 79, 252, 0.65)'
     ctx.lineWidth = 2
@@ -167,7 +172,7 @@ export default function CertificateModal({
 
     ctx.fillStyle = '#e9d5ff'
     ctx.font = '700 34px Georgia, serif'
-    ctx.fillText(courseTitle.toUpperCase(), 800, 595)
+    ctx.fillText(String(courseTitle).toUpperCase(), 800, 595)
 
     ctx.strokeStyle = '#9f4ffc'
     ctx.lineWidth = 3
@@ -193,7 +198,7 @@ export default function CertificateModal({
     ctx.font = '500 22px sans-serif'
     ctx.fillText(issuedDate, 390, 835)
 
-    const sigImg = await loadImage(whiteSigSrc || signatureSrc)
+    const sigImg = await loadImage(activeSigSrc)
     if (sigImg) {
       ctx.drawImage(sigImg, 1070, 680, 220, 105)
     }
@@ -206,7 +211,7 @@ export default function CertificateModal({
     ctx.fillText('Instructor', 1210, 832)
     ctx.fillStyle = '#ffffff'
     ctx.font = '700 24px Georgia, serif'
-    ctx.fillText(instructorName.toUpperCase(), 1210, 868)
+    ctx.fillText(String(instructorName).toUpperCase(), 1210, 868)
 
     ctx.textAlign = 'center'
     ctx.fillStyle = '#d4d4d8'
@@ -214,7 +219,7 @@ export default function CertificateModal({
     ctx.fillText(`Certificate ID: ${certificateId}`, 800, 985)
 
     const link = document.createElement('a')
-    link.download = `${studentName.toLowerCase().replace(/\s+/g, '-')}-certificate.png`
+    link.download = `${String(studentName).toLowerCase().replace(/\s+/g, '-')}-certificate.png`
     link.href = canvas.toDataURL('image/png')
     link.click()
   }
@@ -289,9 +294,9 @@ export default function CertificateModal({
 
             <div className="text-center">
               <div className="mx-auto flex h-14 items-end justify-center">
-                {whiteSigSrc || signatureSrc ? (
+                {activeSigSrc ? (
                   <img
-                    src={whiteSigSrc || signatureSrc}
+                    src={activeSigSrc}
                     alt="Instructor signature"
                     className="max-h-14 w-auto object-contain"
                   />

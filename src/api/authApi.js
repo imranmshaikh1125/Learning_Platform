@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '')
 const TOKEN_KEY = 'learnpro_token'
 const USER_STORAGE_KEY = 'learnpro_user_v1'
 
@@ -20,7 +20,12 @@ export const logoutUser = () => {
 }
 
 async function postJson(path, payload) {
-  const res = await fetch(`${API_URL}${path}`, {
+  if (!API_URL) {
+    throw new Error('VITE_API_URL is not configured')
+  }
+
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`
+  const res = await fetch(`${API_URL}${normalizedPath}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -31,7 +36,7 @@ async function postJson(path, payload) {
   try {
     data = raw ? JSON.parse(raw) : {}
   } catch {
-    throw new Error(`Non-JSON response (${res.status}) from ${API_URL}${path}`)
+    throw new Error(`Non-JSON response (${res.status}) from ${API_URL}${normalizedPath}`)
   }
 
   if (!res.ok) {
@@ -40,7 +45,11 @@ async function postJson(path, payload) {
 
   const token = data.token || data.accessToken || data.data?.token
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token)
+    try {
+      localStorage.setItem(TOKEN_KEY, token)
+    } catch {
+      // ignore storage errors
+    }
   }
   return data
 }

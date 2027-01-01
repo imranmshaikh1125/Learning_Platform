@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react'
 
 const QUICK_TOPICS = [
   {
+    id: 'certificate-review',
     label: 'Certificate Review',
     text: 'Hi Imran, I have completed the LearnPro frontend tracks and would like my certificate reviewed.',
   },
   {
+    id: 'course-feedback',
     label: 'Course Feedback',
     text: 'Hi Imran, sharing quick feedback on the HTML5, CSS3, and JavaScript lessons: ',
   },
   {
+    id: 'playground-bug',
     label: 'Playground Bug',
     text: 'Hi Imran, I noticed an issue in the live code editor while testing: ',
   },
@@ -22,6 +25,7 @@ export default function ContactPage({
   supportPhone = '+91 93218 67001',
   onSubmitFeedback,
 }) {
+  const [selectedTopicId, setSelectedTopicId] = useState('certificate-review')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [message, setMessage] = useState('')
@@ -29,6 +33,11 @@ export default function ContactPage({
   const [sending, setSending] = useState(false)
   const [copiedField, setCopiedField] = useState('')
   const [candidateIndex, setCandidateIndex] = useState(0)
+
+  const activeTopic = useMemo(
+    () => QUICK_TOPICS.find((t) => t.id === selectedTopicId) || QUICK_TOPICS[0],
+    [selectedTopicId]
+  )
 
   const photoCandidates = useMemo(() => {
     const base = (import.meta.env?.BASE_URL || '/').replace(/\/?$/, '/')
@@ -50,6 +59,27 @@ export default function ContactPage({
 
   const activePhotoSrc = photoCandidates[candidateIndex] || null
 
+  const buildWhatsAppUrl = (payload) => {
+    const text = [
+      'Hi Imran, LearnPro Feedback:',
+      `Topic: ${payload.topic || activeTopic.label}`,
+      `Name: ${payload.name}`,
+      `Email: ${payload.email}`,
+      `Message: ${payload.message}`,
+    ].join('\n')
+
+    return `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(text)}`
+  }
+
+  const handleQuickTopicClick = (topic) => {
+    setSelectedTopicId(topic.id)
+    setMessage((prev) => {
+      if (!prev.trim()) return topic.text
+      const isPreviousPreset = QUICK_TOPICS.some((t) => prev.startsWith(t.text.slice(0, 28)))
+      return isPreviousPreset ? topic.text : prev
+    })
+  }
+
   const handleFeedbackSubmit = async (e) => {
     e.preventDefault()
     if (!message.trim()) return
@@ -58,6 +88,7 @@ export default function ContactPage({
     setStatus('')
     try {
       const payload = {
+        topic: activeTopic.label,
         name: name.trim() || 'Anonymous Learner',
         email: email.trim() || 'Not provided',
         message: message.trim(),
@@ -66,13 +97,19 @@ export default function ContactPage({
 
       if (onSubmitFeedback) {
         await onSubmitFeedback(payload)
-        setStatus('Message sent. Thanks for sharing your note.')
       } else {
         const saved = JSON.parse(localStorage.getItem('learnpro_feedback') || '[]')
         saved.unshift(payload)
         localStorage.setItem('learnpro_feedback', JSON.stringify(saved))
-        setStatus('Saved locally in your browser. Use WhatsApp for instant delivery.')
       }
+
+      // Open WhatsApp with pre-filled details
+      const url = buildWhatsAppUrl(payload)
+      const opened = window.open(url, '_blank', 'noopener,noreferrer')
+      if (!opened) {
+        window.location.href = url
+      }
+      setStatus('WhatsApp opened with your message pre-filled. Just hit Send!')
 
       setName('')
       setEmail('')
@@ -91,9 +128,12 @@ export default function ContactPage({
     setTimeout(() => setCopiedField(''), 2000)
   }
 
-  const waLink = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
-    `Hi Imran, LearnPro support:\nName: ${name || 'Learner'}\n${message || 'I would like to connect regarding the course.'}`
-  )}`
+  const waLink = buildWhatsAppUrl({
+    topic: activeTopic.label,
+    name: name.trim() || 'Learner',
+    email: email.trim() || 'Not provided',
+    message: message.trim() || 'I would like to connect regarding the course.',
+  })
 
   return (
     <div
@@ -130,16 +170,23 @@ export default function ContactPage({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-white">Send Feedback</h2>
               <div className="flex flex-wrap gap-1.5">
-                {QUICK_TOPICS.map((topic) => (
-                  <button
-                    key={topic.label}
-                    type="button"
-                    onClick={() => setMessage(topic.text)}
-                    className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-purple-200 transition hover:border-[#9f4ffc]/50 hover:bg-[#7404f5]/15"
-                  >
-                    {topic.label}
-                  </button>
-                ))}
+                {QUICK_TOPICS.map((topic) => {
+                  const isSelected = topic.id === selectedTopicId
+                  return (
+                    <button
+                      key={topic.label}
+                      type="button"
+                      onClick={() => handleQuickTopicClick(topic)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        isSelected
+                          ? 'border-[#9f4ffc] bg-[#7404f5]/25 text-white'
+                          : 'border-white/10 bg-white/[0.04] text-purple-200 hover:border-[#9f4ffc]/50 hover:bg-[#7404f5]/15'
+                      }`}
+                    >
+                      {topic.label}
+                    </button>
+                  )
+                })}
               </div>
             </div>
 
@@ -196,11 +243,11 @@ export default function ContactPage({
               disabled={sending}
               className="w-full rounded-xl bg-gradient-to-r from-[#7404f5] to-[#9f4ffc] px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-[#7404f5]/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
             >
-              {sending ? 'Sending...' : 'Send Message'}
+              {sending ? 'Opening WhatsApp...' : 'Send Message via WhatsApp'}
             </button>
 
             <p className="text-xs text-zinc-400">
-              Need a fast certificate check? Open WhatsApp with your draft pre-filled.
+              Clicking send will open WhatsApp with your draft pre-filled.
             </p>
 
             {status && (

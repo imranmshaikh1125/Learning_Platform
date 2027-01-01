@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { COMPILER_PRESETS, HTML_TOPICS } from './data/HtmlTopics.jsx'
 import { CSS_COMPILER_PRESETS, CSS_TOPICS } from './data/CssTopics.jsx'
 import Navbar from './components/Navbar'
@@ -13,6 +13,7 @@ import ContactPage from './components/ContactPage'
 import CertificateGateCard from './components/CertificateGateCard'
 import AdminPanel from './components/AdminPanel'
 import AuthModal from './components/AuthModal'
+import TypingSpeedTest from './components/TypingSpeedTest'
 import { getAuthToken, logoutUser } from './api/authApi'
 import { useApprovedEmails } from './hooks/useApprovedEmails'
 
@@ -21,12 +22,37 @@ const STORAGE_KEY = 'learnpro_completed_v1'
 const USER_STORAGE_KEY = 'learnpro_user_v1'
 const DEFAULT_COMPLETED = { html: [], css: [], jsOpened: false }
 
-// Local test: '/approved.json' | Live: GitHub Gist raw URL
 const APPROVAL_JSON_URL = '/approved.json'
 const WHATSAPP_NUMBER = '919321867001'
 const SUPPORT_EMAIL = 'imranmshaikh2412@gmail.com'
 const SUPPORT_PHONE = '+91 93218 67001'
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000'
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/+$/, '')
+
+function normalizeCompleted(raw) {
+  return {
+    html: Array.isArray(raw?.html) ? Array.from(new Set(raw.html.filter(Boolean))) : [],
+    css: Array.isArray(raw?.css) ? Array.from(new Set(raw.css.filter(Boolean))) : [],
+    jsOpened: Boolean(raw?.jsOpened),
+  }
+}
+
+function safeReadUser() {
+  try {
+    const token = getAuthToken()
+    if (!token) return null
+    const parsed = JSON.parse(localStorage.getItem(USER_STORAGE_KEY) || 'null')
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function clearGuestStorage() {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(USER_STORAGE_KEY)
+  } catch {}
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('home')
@@ -37,23 +63,18 @@ export default function App() {
     CSS_TOPICS?.[0]?.id || 'css-home'
   )
 
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(USER_STORAGE_KEY) || 'null')
-    } catch {
-      return null
-    }
-  })
+  const [currentUser, setCurrentUser] = useState(() => safeReadUser())
   const [authModalOpen, setAuthModalOpen] = useState(false)
 
   const [completed, setCompleted] = useState(() => {
+    const initialUser = safeReadUser()
+    if (!initialUser) {
+      clearGuestStorage()
+      return DEFAULT_COMPLETED
+    }
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null')
-      return {
-        html: Array.isArray(saved?.html) ? saved.html : [],
-        css: Array.isArray(saved?.css) ? saved.css : [],
-        jsOpened: Boolean(saved?.jsOpened),
-      }
+      return normalizeCompleted(saved)
     } catch {
       return DEFAULT_COMPLETED
     }
@@ -61,7 +82,8 @@ export default function App() {
 
   const [editorTab, setEditorTab] = useState('html')
   const [activePresetKey, setActivePresetKey] = useState('default')
-  const [code, setCode] = useState(ALL_PRESETS.default)
+  const [customInitialCode, setCustomInitialCode] = useState(null)
+  const [code, setCode] = useState(() => ALL_PRESETS.default || { html: '', css: '', js: '' })
   const [runKey, setRunKey] = useState(0)
   const [logs, setLogs] = useState([])
 
@@ -77,77 +99,120 @@ export default function App() {
     error: approvalsError,
   } = useApprovedEmails(APPROVAL_JSON_URL)
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(completed))
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [completed])
+  const authToken = getAuthToken() || ''
 
   useEffect(() => {
+    const token = getAuthToken()
+    if (!currentUser || !token) {
+      clearGuestStorage()
+      return
+    }
     try {
-      if (currentUser) {
-        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(currentUser))
-      } else {
-        localStorage.removeItem(USER_STORAGE_KEY)
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(currentUser))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(completed))
+    } catch {}
+  }, [currentUser, completed])
+
+  useEffect(() => {
+    const token = getAuthToken()
+    if (!currentUser || !token) return
+
+    const controller = new AbortController()
+    let active = true
+
+    ;(async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/progress`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        if (res.status === 401) {
+          logoutUser()
+          clearGuestStorage()
+          if (active) {
+            setCurrentUser(null)
+            setCompleted(DEFAULT_COMPLETED)
+          }
+          return
+        }
+        if (!res.ok) return
+        const data = await res.json()
+        const serverProgress = data?.progress || data?.completedByCourse || data
+        if (active && serverProgress && typeof serverProgress === 'object') {
+          setCompleted(normalizeCompleted(serverProgress))
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {}
       }
-    } catch {
-      // ignore storage errors
+    })()
+
+    return () => {
+      active = false
+      controller.abort()
     }
   }, [currentUser])
 
-  const syncProgressToBackend = async (track, topicId) => {
-    const token = getAuthToken()
-    if (!token || !track || !topicId) return
-    try {
-      await fetch(`${API_URL}/api/progress/mark-done`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ track, topicId }),
+  const syncProgressToBackend = useCallback(
+    async (track, topicId) => {
+      const token = getAuthToken()
+      if (!currentUser || !token || !track || !topicId) return
+      try {
+        await fetch(`${API_URL}/api/progress/mark-done`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ track, topicId }),
+        })
+      } catch {}
+    },
+    [currentUser]
+  )
+
+  const handleMarkDone = useCallback(
+    (track, topicId) => {
+      if (!track || !topicId) return
+      setCompleted((prev) => {
+        const list = Array.isArray(prev[track]) ? prev[track] : []
+        if (list.includes(topicId)) return prev
+        const next = { ...prev, [track]: [...list, topicId] }
+        void syncProgressToBackend(track, topicId)
+        return next
       })
-    } catch {
-      // ignore offline sync errors
-    }
-  }
+    },
+    [syncProgressToBackend]
+  )
 
-  const handleMarkDone = (track, topicId) => {
-    if (!topicId) return
-    setCompleted((prev) => {
-      const list = prev[track] || []
-      if (list.includes(topicId)) return prev
-      const next = { ...prev, [track]: [...list, topicId] }
-      syncProgressToBackend(track, topicId)
-      return next
-    })
-  }
-
-  const handleAuthSuccess = (user) => {
+  const handleAuthSuccess = useCallback((user) => {
     setCurrentUser(user || null)
     if (user?.progress) {
-      setCompleted({
-        html: Array.isArray(user.progress.html) ? user.progress.html : [],
-        css: Array.isArray(user.progress.css) ? user.progress.css : [],
-        jsOpened: Boolean(user.progress.jsOpened),
-      })
+      setCompleted(normalizeCompleted(user.progress))
+    } else {
+      setCompleted(DEFAULT_COMPLETED)
     }
-  }
+  }, [])
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     logoutUser()
+    clearGuestStorage()
     setCurrentUser(null)
-    if (activeTab === 'admin') setActiveTab('home')
-  }
+    setCompleted(DEFAULT_COMPLETED)
+    setActiveTab((prev) => (prev === 'admin' ? 'home' : prev))
+  }, [])
 
   const { courseProgress, courseCounts, overallCompleted, overallTotal } = useMemo(() => {
     const htmlTotal = Array.isArray(HTML_TOPICS) ? HTML_TOPICS.length : 0
     const cssTotal = Array.isArray(CSS_TOPICS) ? CSS_TOPICS.length : 0
 
-    const htmlVisited = Math.min(completed.html.length, htmlTotal)
-    const cssVisited = Math.min(completed.css.length, cssTotal)
+    const htmlVisited = Math.min(
+      Array.isArray(completed.html) ? completed.html.length : 0,
+      htmlTotal
+    )
+    const cssVisited = Math.min(
+      Array.isArray(completed.css) ? completed.css.length : 0,
+      cssTotal
+    )
     const jsVisited = completed.jsOpened ? 1 : 0
 
     const htmlPct = htmlTotal > 0 ? Math.round((htmlVisited / htmlTotal) * 100) : 0
@@ -166,52 +231,7 @@ export default function App() {
     }
   }, [completed])
 
-  const coursesList = useMemo(
-    () => [
-      {
-        id: 'html-basics',
-        title: 'HTML Basics',
-        level: 'Beginner',
-        accent: 'bg-[#9f4ffc]',
-        topics: 'Tags, Elements, Forms & Tables',
-        total: courseCounts.html.total || 20,
-        actionLabel: 'Start Course',
-        targetTab: 'tutorial',
-      },
-      {
-        id: 'css-layouts',
-        title: 'CSS Layouts',
-        level: 'Intermediate',
-        accent: 'bg-sky-400',
-        topics: 'Selectors, Box Model, Flexbox & Grid',
-        total: courseCounts.css.total || 20,
-        actionLabel: 'Start Course',
-        targetTab: 'css-tutorial',
-      },
-      {
-        id: 'js-dom',
-        title: 'JavaScript DOM',
-        level: 'Intermediate',
-        accent: 'bg-[#9f4ffc]',
-        topics: 'DOM, Events, Console & Logic',
-        total: 1,
-        actionLabel: 'Open in Editor',
-        targetTab: 'editor',
-      },
-    ],
-    [courseCounts]
-  )
-
-  const completedByCourse = useMemo(
-    () => ({
-      'html-basics': courseCounts.html.visited,
-      'css-layouts': courseCounts.css.visited,
-      'js-dom': courseCounts.js.visited,
-    }),
-    [courseCounts]
-  )
-
-  const updateScreenPos = () => {
+  const updateScreenPos = useCallback(() => {
     const el = editorBtnRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
@@ -221,87 +241,100 @@ export default function App() {
       window.innerWidth - width - 12
     )
     setScreenPos({ top: rect.bottom + 10, left, width })
-  }
+  }, [])
 
-  const handleNavClick = (tab) => {
-    if (tab === 'auth') {
-      setAuthModalOpen(true)
-      setShowEditorScreen(false)
-      return
-    }
-    if (tab === 'editor') {
-      setShowEditorScreen((prev) => {
-        const next = !prev
-        if (next) requestAnimationFrame(updateScreenPos)
-        return next
-      })
-      return
-    }
-
-    setActiveTab(tab)
-    setShowEditorScreen(false)
-    window.scrollTo({ top: 0, behavior: 'instant' })
-  }
-
-  const handleStartCourse = (course) => {
-    if (!course) return
-    if (course.id === 'html-basics' || course.targetTab === 'tutorial') {
-      setActiveTopic(HTML_TOPICS?.[0]?.id || 'html-introduction')
-      setActiveTab('tutorial')
-      setShowEditorScreen(false)
-      window.scrollTo({ top: 0, behavior: 'instant' })
-      return
-    }
-    if (course.id === 'css-layouts' || course.targetTab === 'css-tutorial') {
-      setActiveCssTopic(CSS_TOPICS?.[0]?.id || 'css-home')
-      setActiveTab('css-tutorial')
-      setShowEditorScreen(false)
-      window.scrollTo({ top: 0, behavior: 'instant' })
-      return
-    }
-    setEditorTab('js')
-    setCompleted((prev) => ({ ...prev, jsOpened: true }))
-    syncProgressToBackend('js', 'js-editor')
-    setShowEditorScreen(true)
-    requestAnimationFrame(updateScreenPos)
-  }
-
-  const handleSelectSearch = (item) => {
-    if (!item) return
-
-    if (item.tab === 'editor') {
-      setEditorTab(item.topic || 'html')
-      if ((item.topic || 'html') === 'js') {
-        setCompleted((prev) => ({ ...prev, jsOpened: true }))
-        syncProgressToBackend('js', 'js-editor')
+  const handleNavClick = useCallback(
+    (tab) => {
+      if (tab === 'auth') {
+        setAuthModalOpen(true)
+        setShowEditorScreen(false)
+        return
       }
-      setShowEditorScreen(true)
-      requestAnimationFrame(updateScreenPos)
-    } else if (item.tab === 'tutorial') {
-      setActiveTab('tutorial')
-      setActiveTopic(item.topic || HTML_TOPICS?.[0]?.id || 'html-introduction')
-      setShowEditorScreen(false)
-    } else if (item.tab === 'css-tutorial') {
-      setActiveTab('css-tutorial')
-      setActiveCssTopic(item.topic || CSS_TOPICS?.[0]?.id || 'css-home')
-      setShowEditorScreen(false)
-    } else {
-      handleNavClick(item.tab)
-    }
-  }
+      if (tab === 'editor') {
+        setShowEditorScreen((prev) => {
+          const next = !prev
+          if (next) requestAnimationFrame(updateScreenPos)
+          return next
+        })
+        return
+      }
 
-  const openCompiler = (element) => {
+      setActiveTab(tab)
+      setShowEditorScreen(false)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    },
+    [updateScreenPos]
+  )
+
+  const handleSelectSearch = useCallback(
+    (item) => {
+      if (!item) return
+
+      if (item.tab === 'editor') {
+        const nextTab = item.topic || 'html'
+        setEditorTab(nextTab)
+        if (nextTab === 'js') {
+          setCompleted((prev) => ({ ...prev, jsOpened: true }))
+          void syncProgressToBackend('js', 'js-editor')
+        }
+        setShowEditorScreen(true)
+        requestAnimationFrame(updateScreenPos)
+      } else if (item.tab === 'tutorial') {
+        setActiveTab('tutorial')
+        setActiveTopic(item.topic || HTML_TOPICS?.[0]?.id || 'html-introduction')
+        setShowEditorScreen(false)
+      } else if (item.tab === 'css-tutorial') {
+        setActiveTab('css-tutorial')
+        setActiveCssTopic(item.topic || CSS_TOPICS?.[0]?.id || 'css-home')
+        setShowEditorScreen(false)
+      } else {
+        handleNavClick(item.tab)
+      }
+    },
+    [handleNavClick, syncProgressToBackend, updateScreenPos]
+  )
+
+  const openCompiler = useCallback((element, customCode, customCss = '') => {
     const presetKey = ALL_PRESETS[element] ? element : 'default'
+    const basePreset = ALL_PRESETS[presetKey] || ALL_PRESETS.default || { html: '', css: '', js: '' }
+
     setActivePresetKey(presetKey)
-    setCode(ALL_PRESETS[presetKey])
-    setEditorTab(element === 'cssintro' ? 'css' : 'html')
+
+    if (typeof customCode === 'string' && customCode.length > 0) {
+      const styleMatches = [...customCode.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+      const extractedCss = styleMatches.map((m) => m[1].trim()).filter(Boolean).join('\n\n')
+      const cleanHtml = customCode.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '').trim()
+      const mergedCss = [extractedCss, String(customCss || '').trim()].filter(Boolean).join('\n\n')
+
+      const initialBundle = { html: cleanHtml, css: mergedCss, js: '' }
+      setCustomInitialCode(initialBundle)
+      setCode(initialBundle)
+      setEditorTab(mergedCss && !cleanHtml ? 'css' : 'html')
+    } else if (typeof customCss === 'string' && customCss.trim().length > 0) {
+      const initialBundle = { html: '', css: customCss.trim(), js: '' }
+      setCustomInitialCode(initialBundle)
+      setCode(initialBundle)
+      setEditorTab('css')
+    } else {
+      setCustomInitialCode(null)
+      setCode(basePreset)
+      setEditorTab(element === 'cssintro' ? 'css' : 'html')
+    }
+
     setLogs([])
     setRunKey((k) => k + 1)
     setShowEditorScreen(false)
     setCompilerOpen(true)
-  }
+  }, [])
 
   const srcDoc = useMemo(() => {
+    const safeHtml = String(code?.html || '')
+    const safeCss = String(code?.css || '')
+    const safeJs = String(code?.js || '')
+    const baseStyle = `
+      body { font-family: system-ui, -apple-system, sans-serif; padding: 16px; color: #111; line-height: 1.5; }
+      [title] { cursor: help; }
+    `
     const consoleBridge = `
       <script>
         (function() {
@@ -315,8 +348,8 @@ export default function App() {
           window.onerror = (m) => send('error', [m]);
         })();
       </script>`
-    return `<!doctype html><html><head><style>${code.css}</style></head><body>${code.html}${consoleBridge}<script>${code.js}<\/script></body></html>`
-  }, [code, runKey])
+    return `<!doctype html><html><head><style>${baseStyle}${safeCss}</style></head><body>${safeHtml}${consoleBridge}<script>${safeJs}<\/script></body></html>`
+  }, [code?.html, code?.css, code?.js, runKey])
 
   useEffect(() => {
     const onMsg = (e) => {
@@ -336,30 +369,56 @@ export default function App() {
       window.removeEventListener('resize', onResize)
       window.removeEventListener('scroll', onResize, true)
     }
-  }, [showEditorScreen])
+  }, [showEditorScreen, updateScreenPos])
 
-  const runCode = () => {
+  const runCode = useCallback(() => {
     setLogs([])
     setRunKey((k) => k + 1)
-  }
+  }, [])
 
-  const resetCode = () => {
-    setCode(ALL_PRESETS[activePresetKey] || ALL_PRESETS.htmlintro || ALL_PRESETS.default)
-    setLogs([])
-    setRunKey((k) => k + 1)
-  }
-
-  const handleResetProgress = () => {
-    setCompleted(DEFAULT_COMPLETED)
-    try {
-      localStorage.removeItem(STORAGE_KEY)
-    } catch {
-      // ignore storage errors
+  const resetCode = useCallback(() => {
+    if (customInitialCode && typeof customInitialCode === 'object') {
+      setCode(customInitialCode)
+      setEditorTab(customInitialCode.css && !customInitialCode.html ? 'css' : 'html')
+    } else if (typeof customInitialCode === 'string') {
+      setCode({ html: customInitialCode, css: '', js: '' })
+      setEditorTab('html')
+    } else {
+      setCode(ALL_PRESETS[activePresetKey] || ALL_PRESETS.htmlintro || ALL_PRESETS.default)
     }
-  }
+    setLogs([])
+    setRunKey((k) => k + 1)
+  }, [activePresetKey, customInitialCode])
+
+  const handleResetProgress = useCallback(async () => {
+    setCompleted(DEFAULT_COMPLETED)
+    clearGuestStorage()
+
+    const token = getAuthToken()
+    if (currentUser && token) {
+      try {
+        await fetch(`${API_URL}/api/progress`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ completedByCourse: {} }),
+        })
+      } catch {}
+    }
+  }, [currentUser])
+
+  const isLockedTutorial = activeTab === 'tutorial' || activeTab === 'css-tutorial'
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-black text-white">
+    <div
+      className={
+        isLockedTutorial
+          ? 'min-h-screen overflow-x-hidden bg-black text-white lg:flex lg:h-screen lg:flex-col lg:overflow-hidden'
+          : 'min-h-screen overflow-x-hidden bg-black text-white'
+      }
+    >
       <Navbar
         activeTab={activeTab}
         showEditorScreen={showEditorScreen}
@@ -395,6 +454,7 @@ export default function App() {
 
       {compilerOpen && (
         <CompilerModal
+          key={activePresetKey}
           editorTab={editorTab}
           setEditorTab={setEditorTab}
           code={code}
@@ -408,117 +468,132 @@ export default function App() {
         />
       )}
 
-      {activeTab === 'home' && <HomeHero onNavigate={handleNavClick} />}
+      <div className={isLockedTutorial ? 'lg:min-h-0 lg:flex-1 lg:overflow-hidden' : ''}>
+        {activeTab === 'home' && <HomeHero onNavigate={handleNavClick} />}
 
-      {activeTab === 'courses' && (
-        <div className="bg-[#09090d] pb-12">
-          <CoursesSection
-            courses={coursesList}
-            progress={courseProgress}
-            counts={courseCounts}
-            completedByCourse={completedByCourse}
-            onStartCourse={handleStartCourse}
-            onOpenHtml={() => {
-              setActiveTopic(HTML_TOPICS?.[0]?.id || 'html-introduction')
-              setActiveTab('tutorial')
-            }}
-            onOpenCss={() => {
-              setActiveCssTopic(CSS_TOPICS?.[0]?.id || 'css-home')
-              setActiveTab('css-tutorial')
-            }}
-            onOpenEditorTrack={(track) => {
-              setEditorTab(track)
-              if (track === 'js') {
-                setCompleted((prev) => ({ ...prev, jsOpened: true }))
-                syncProgressToBackend('js', 'js-editor')
-              }
-              handleNavClick('editor')
-            }}
-            onResetProgress={handleResetProgress}
-            showCertificateButton={false}
-          />
+        {activeTab === 'courses' && (
+          <>
+            <CoursesSection
+              progress={courseProgress}
+              counts={courseCounts}
+              onOpenHtml={() => {
+                setActiveTopic(HTML_TOPICS?.[0]?.id || 'html-introduction')
+                setActiveTab('tutorial')
+              }}
+              onOpenCss={() => {
+                setActiveCssTopic(CSS_TOPICS?.[0]?.id || 'css-home')
+                setActiveTab('css-tutorial')
+              }}
+              onOpenEditorTrack={(track) => {
+                setEditorTab(track)
+                if (track === 'js') {
+                  setCompleted((prev) => ({ ...prev, jsOpened: true }))
+                  void syncProgressToBackend('js', 'js-editor')
+                }
+                handleNavClick('editor')
+              }}
+              onResetProgress={handleResetProgress}
+            />
 
-          <div className="mx-auto flex max-w-6xl justify-end px-4 sm:px-6">
-            <button
-              type="button"
-              onClick={() => handleNavClick('certificate')}
-              className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-4 py-2 text-sm font-semibold text-purple-200 transition hover:bg-purple-500/25"
-            >
-              Certificate Status ({overallCompleted}/{overallTotal})
-            </button>
+            <div className="mx-auto flex max-w-6xl justify-end gap-3 px-4 pb-10">
+              <button
+                type="button"
+                onClick={() => handleNavClick('typing')}
+                className="rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/20"
+              >
+                Typing Speed Test
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavClick('certificate')}
+                className="rounded-xl border border-purple-400/40 bg-purple-500/15 px-4 py-2 text-sm font-semibold text-purple-200 transition hover:bg-purple-500/25"
+              >
+                Certificate Status ({overallCompleted}/{overallTotal})
+              </button>
+            </div>
+          </>
+        )}
+
+        {activeTab === 'typing' && (
+          <div className="mx-auto max-w-6xl px-4 py-8">
+            <TypingSpeedTest
+              duration={60}
+              apiUrl={currentUser ? API_URL : ''}
+              authToken={currentUser ? authToken : ''}
+            />
           </div>
-        </div>
-      )}
+        )}
 
-      {activeTab === 'tutorial' && (
-        <HtmlTutorial
-          activeTopic={activeTopic}
-          completedTopics={completed.html}
-          onSelectTopic={setActiveTopic}
-          onMarkDone={handleMarkDone}
-          onOpenCompiler={openCompiler}
-        />
-      )}
+        {activeTab === 'tutorial' && (
+          <HtmlTutorial
+            activeTopic={activeTopic}
+            completedTopics={completed.html}
+            onSelectTopic={setActiveTopic}
+            onMarkDone={handleMarkDone}
+            onOpenCompiler={openCompiler}
+          />
+        )}
 
-      {activeTab === 'css-tutorial' && (
-        <CssTutorial
-          activeTopic={activeCssTopic}
-          completedTopics={completed.css}
-          onSelectTopic={setActiveCssTopic}
-          onMarkDone={handleMarkDone}
-          onOpenCompiler={openCompiler}
-        />
-      )}
+        {activeTab === 'css-tutorial' && (
+          <CssTutorial
+            activeTopic={activeCssTopic}
+            completedTopics={completed.css}
+            onSelectTopic={setActiveCssTopic}
+            onMarkDone={handleMarkDone}
+            onOpenCompiler={openCompiler}
+          />
+        )}
 
-      {activeTab === 'about' && (
-        <AboutPage
-          onNavigateTab={(tab) => {
-            if (tab === 'courses') handleNavClick('courses')
-            else if (tab === 'editor') handleNavClick('editor')
-            else handleNavClick(tab)
-          }}
-        />
-      )}
+        {activeTab === 'about' && (
+          <AboutPage
+            onNavigateTab={(tab) => {
+              if (tab === 'courses') handleNavClick('courses')
+              else if (tab === 'editor') handleNavClick('editor')
+              else handleNavClick(tab)
+            }}
+          />
+        )}
 
-      {activeTab === 'contact' && (
-        <ContactPage
-          instructorPhoto="/profile.jpg"
-          whatsappNumber={WHATSAPP_NUMBER}
-          supportEmail={SUPPORT_EMAIL}
-          supportPhone={SUPPORT_PHONE}
-        />
-      )}
-
-      {activeTab === 'certificate' && (
-        <div className="space-y-2 py-6">
-          {approvalsLoading && (
-            <p className="text-center text-xs text-purple-200">
-              Checking approval list...
-            </p>
-          )}
-          {approvalsError && (
-            <p className="text-center text-xs text-rose-300">{approvalsError}</p>
-          )}
-          <CertificateGateCard
-            completedCount={overallCompleted}
-            totalLessons={overallTotal}
-            trackName="HTML5, CSS3 & JavaScript"
+        {activeTab === 'contact' && (
+          <ContactPage
+            instructorPhoto="/profile.jpg"
             whatsappNumber={WHATSAPP_NUMBER}
             supportEmail={SUPPORT_EMAIL}
-            approvedEmails={approvedEmails}
-            currentUser={currentUser}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onGoContact={() => handleNavClick('contact')}
+            supportPhone={SUPPORT_PHONE}
           />
-        </div>
-      )}
+        )}
 
-      {activeTab === 'admin' && (
-        <AdminPanel
-          currentUser={currentUser}
-          onBackHome={() => handleNavClick('home')}
-        />
-      )}
+        {activeTab === 'certificate' && (
+          <div className="space-y-2 py-6">
+            {approvalsLoading && (
+              <p className="text-center text-xs text-purple-200">
+                Checking approval list...
+              </p>
+            )}
+            {approvalsError && (
+              <p className="text-center text-xs text-rose-300">{approvalsError}</p>
+            )}
+            <CertificateGateCard
+              completedCount={overallCompleted}
+              totalLessons={overallTotal}
+              trackName="HTML5, CSS3 & JavaScript"
+              whatsappNumber={WHATSAPP_NUMBER}
+              supportEmail={SUPPORT_EMAIL}
+              approvedEmails={approvedEmails}
+              currentUser={currentUser}
+              onOpenAuth={() => setAuthModalOpen(true)}
+              onGoContact={() => handleNavClick('contact')}
+            />
+          </div>
+        )}
+
+        {activeTab === 'admin' && (
+          <AdminPanel
+            currentUser={currentUser}
+            onBackHome={() => handleNavClick('home')}
+          />
+        )}
+      </div>
     </div>
   )
 }

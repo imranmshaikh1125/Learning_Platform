@@ -140,6 +140,16 @@ const Navbar = ({
             Courses
           </a>
           <a
+            href="#typing"
+            onClick={(e) => {
+              e.preventDefault()
+              onNavClick('typing')
+            }}
+            className={activeTab === 'typing' && !showEditorScreen ? 'active' : ''}
+          >
+            Typing
+          </a>
+          <a
             ref={editorBtnRef}
             href="#editor"
             onClick={(e) => {
@@ -268,6 +278,17 @@ const Navbar = ({
             }}
           >
             Courses
+          </a>
+          <a
+            href="#typing"
+            className={activeTab === 'typing' ? 'active' : ''}
+            onClick={(e) => {
+              e.preventDefault()
+              onNavClick('typing')
+              setMenuOpen(false)
+            }}
+          >
+            Typing
           </a>
           <a
             href="#editor"
