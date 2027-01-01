@@ -4495,8 +4495,8 @@ export default function HtmlTutorial({
   }
 
   return (
-    <section className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 lg:h-full lg:grid-cols-[290px_minmax(0,1fr)] lg:overflow-hidden">
-      <aside className="flex h-fit flex-col rounded-2xl border border-white/10 bg-[#0d0b14] p-4 lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <section className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 lg:h-[calc(100vh-5.5rem)] lg:grid-cols-[290px_minmax(0,1fr)] lg:overflow-hidden">
+      <aside className="flex flex-col rounded-2xl border border-white/10 bg-[#0d0b14] p-4 lg:sticky lg:top-0 lg:h-full lg:min-h-0 lg:overflow-hidden">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-widest text-purple-300">
             HTML Tutorial
@@ -4518,7 +4518,7 @@ export default function HtmlTutorial({
           placeholder="Search topics..."
           className="mt-3 w-full rounded-xl border border-white/10 bg-[#151122] px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-[#9f4ffc] focus:outline-none"
         />
-        <nav className="mt-3 max-h-[65vh] space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1">
+        <nav className="mt-3 max-h-[65vh] space-y-1 overflow-y-auto pr-1 lg:max-h-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           {filteredTopics.map((item) => {
             const active = item.id === topic.id
             const done = doneSet.has(item.id)
