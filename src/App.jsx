@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { COMPILER_PRESETS, HTML_TOPICS } from './data/htmlTopics'
-import { CSS_COMPILER_PRESETS, CSS_TOPICS } from './data/cssTopics'
+import { COMPILER_PRESETS, HTML_TOPICS } from "./data/HtmlTopics.jsx";
+import { CSS_COMPILER_PRESETS, CSS_TOPICS } from "./data/CssTopics.jsx";
 import Navbar from './components/Navbar'
 import HomeHero from './components/HomeHero'
 import CoursesSection from './components/CoursesSection'
