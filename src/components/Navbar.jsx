@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { SEARCH_ITEMS } from '../data/htmlTopics'
+import { SEARCH_ITEMS } from '../data/HtmlTopics.jsx'
 import '../App.css'
 
 const formatDisplayName = (user) => {

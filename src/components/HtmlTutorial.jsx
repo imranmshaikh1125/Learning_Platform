@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react'
-import { HTML_TOPICS } from '../data/htmlTopics'
+import { HTML_TOPICS } from '../data/HtmlTopics.jsx'
 
 const HtmlTutorial = ({
   activeTopic,
