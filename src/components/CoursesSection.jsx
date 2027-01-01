@@ -9,7 +9,7 @@ const DEFAULT_COURSES = [
     topics: 'Tags, Elements, Forms & Tables',
     total: 20,
     actionLabel: 'Start Course',
-    targetTab: 'editor',
+    targetTab: 'tutorial',
   },
   {
     id: 'css-layouts',
@@ -19,7 +19,7 @@ const DEFAULT_COURSES = [
     topics: 'Selectors, Box Model, Flexbox & Grid',
     total: 20,
     actionLabel: 'Start Course',
-    targetTab: 'editor',
+    targetTab: 'css-tutorial',
   },
   {
     id: 'js-dom',
@@ -33,11 +33,12 @@ const DEFAULT_COURSES = [
   },
 ]
 
-export default function CoursesHub({
+export default function CoursesSection({
   courses = DEFAULT_COURSES,
   completedByCourse = {},
   onStartCourse,
   onResetProgress,
+  showCertificateButton = false,
   onOpenCertificate,
 }) {
   const [levelFilter, setLevelFilter] = useState('All')
@@ -70,7 +71,6 @@ export default function CoursesHub({
   return (
     <div className="min-h-screen bg-[#09090d] text-[#d4d2df]">
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-12 sm:px-6">
-        {/* Header & Filters */}
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
@@ -110,7 +110,6 @@ export default function CoursesHub({
           </div>
         </div>
 
-        {/* Search */}
         <div>
           <input
             type="text"
@@ -121,7 +120,6 @@ export default function CoursesHub({
           />
         </div>
 
-        {/* Course Cards */}
         <div className="grid gap-5 md:grid-cols-3">
           {filteredCourses.map((course) => {
             const done = Math.min(completedByCourse[course.id] || 0, course.total)
@@ -173,16 +171,17 @@ export default function CoursesHub({
           })}
         </div>
 
-        {/* Certificate Status */}
-        <div className="flex justify-end pt-2">
-          <button
-            type="button"
-            onClick={() => onOpenCertificate?.()}
-            className="rounded-2xl border border-[#9f4ffc]/35 bg-[#160e24] px-5 py-3 text-xs font-semibold text-purple-100 transition hover:border-[#9f4ffc]"
-          >
-            Certificate Status ({totalCompleted}/{totalTopics})
-          </button>
-        </div>
+        {showCertificateButton && (
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => onOpenCertificate?.()}
+              className="rounded-2xl border border-[#9f4ffc]/35 bg-[#160e24] px-5 py-3 text-xs font-semibold text-purple-100 transition hover:border-[#9f4ffc]"
+            >
+              Certificate Status ({totalCompleted}/{totalTopics})
+            </button>
+          </div>
+        )}
       </main>
     </div>
   )

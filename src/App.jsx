@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { COMPILER_PRESETS, HTML_TOPICS } from "./data/HtmlTopics.jsx";
-import { CSS_COMPILER_PRESETS, CSS_TOPICS } from "./data/CssTopics.jsx";
+import { COMPILER_PRESETS, HTML_TOPICS } from './data/HtmlTopics.jsx'
+import { CSS_COMPILER_PRESETS, CSS_TOPICS } from './data/CssTopics.jsx'
 import Navbar from './components/Navbar'
 import HomeHero from './components/HomeHero'
 import CoursesSection from './components/CoursesSection'
@@ -166,6 +166,51 @@ export default function App() {
     }
   }, [completed])
 
+  const coursesList = useMemo(
+    () => [
+      {
+        id: 'html-basics',
+        title: 'HTML Basics',
+        level: 'Beginner',
+        accent: 'bg-[#9f4ffc]',
+        topics: 'Tags, Elements, Forms & Tables',
+        total: courseCounts.html.total || 20,
+        actionLabel: 'Start Course',
+        targetTab: 'tutorial',
+      },
+      {
+        id: 'css-layouts',
+        title: 'CSS Layouts',
+        level: 'Intermediate',
+        accent: 'bg-sky-400',
+        topics: 'Selectors, Box Model, Flexbox & Grid',
+        total: courseCounts.css.total || 20,
+        actionLabel: 'Start Course',
+        targetTab: 'css-tutorial',
+      },
+      {
+        id: 'js-dom',
+        title: 'JavaScript DOM',
+        level: 'Intermediate',
+        accent: 'bg-[#9f4ffc]',
+        topics: 'DOM, Events, Console & Logic',
+        total: 1,
+        actionLabel: 'Open in Editor',
+        targetTab: 'editor',
+      },
+    ],
+    [courseCounts]
+  )
+
+  const completedByCourse = useMemo(
+    () => ({
+      'html-basics': courseCounts.html.visited,
+      'css-layouts': courseCounts.css.visited,
+      'js-dom': courseCounts.js.visited,
+    }),
+    [courseCounts]
+  )
+
   const updateScreenPos = () => {
     const el = editorBtnRef.current
     if (!el) return
@@ -196,6 +241,29 @@ export default function App() {
     setActiveTab(tab)
     setShowEditorScreen(false)
     window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
+  const handleStartCourse = (course) => {
+    if (!course) return
+    if (course.id === 'html-basics' || course.targetTab === 'tutorial') {
+      setActiveTopic(HTML_TOPICS?.[0]?.id || 'html-introduction')
+      setActiveTab('tutorial')
+      setShowEditorScreen(false)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      return
+    }
+    if (course.id === 'css-layouts' || course.targetTab === 'css-tutorial') {
+      setActiveCssTopic(CSS_TOPICS?.[0]?.id || 'css-home')
+      setActiveTab('css-tutorial')
+      setShowEditorScreen(false)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      return
+    }
+    setEditorTab('js')
+    setCompleted((prev) => ({ ...prev, jsOpened: true }))
+    syncProgressToBackend('js', 'js-editor')
+    setShowEditorScreen(true)
+    requestAnimationFrame(updateScreenPos)
   }
 
   const handleSelectSearch = (item) => {
@@ -343,10 +411,13 @@ export default function App() {
       {activeTab === 'home' && <HomeHero onNavigate={handleNavClick} />}
 
       {activeTab === 'courses' && (
-        <>
+        <div className="bg-[#09090d] pb-12">
           <CoursesSection
+            courses={coursesList}
             progress={courseProgress}
             counts={courseCounts}
+            completedByCourse={completedByCourse}
+            onStartCourse={handleStartCourse}
             onOpenHtml={() => {
               setActiveTopic(HTML_TOPICS?.[0]?.id || 'html-introduction')
               setActiveTab('tutorial')
@@ -364,9 +435,10 @@ export default function App() {
               handleNavClick('editor')
             }}
             onResetProgress={handleResetProgress}
+            showCertificateButton={false}
           />
 
-          <div className="mx-auto flex max-w-6xl justify-end px-4 pb-10">
+          <div className="mx-auto flex max-w-6xl justify-end px-4 sm:px-6">
             <button
               type="button"
               onClick={() => handleNavClick('certificate')}
@@ -375,7 +447,7 @@ export default function App() {
               Certificate Status ({overallCompleted}/{overallTotal})
             </button>
           </div>
-        </>
+        </div>
       )}
 
       {activeTab === 'tutorial' && (
